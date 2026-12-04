@@ -1,0 +1,12 @@
+.git/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+database/fixmyarea.db*
+uploads/*
+!uploads/.gitkeep
+*.log
+tests/
+

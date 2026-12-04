@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} {{ title }} | FixMyArea{% endblock %}
+{% block content %}
+<div class="panel text-center py-5">
+    <h1 class="display-5 fw-bold">{{ code }}</h1>
+    <h2 class="h4 mb-3">{{ title }}</h2>
+    <p class="text-muted mb-4">{{ message }}</p>
+    <a class="btn btn-primary" href="{{ url_for('main.index') }}">Return Home</a>
+</div>
+{% endblock %}

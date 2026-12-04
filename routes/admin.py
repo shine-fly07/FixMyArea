@@ -1,7 +1,8 @@
 import csv
 import io
+from pathlib import Path
 
-from flask import Blueprint, Response, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
 
 from models.database import CATEGORIES, PRIORITIES, STATUSES, admin_required, get_db
 
@@ -11,6 +12,13 @@ admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
 def chart_rows(rows):
     return [{"label": row["label"], "value": row["value"]} for row in rows]
+
+
+def _safe_csv_cell(value):
+    """Neutralize spreadsheet formula prefixes in exported CSV cells."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
 
 
 def build_filters(args):
@@ -149,8 +157,19 @@ def update_complaint(complaint_id):
 @admin_required
 def delete_complaint(complaint_id):
     db = get_db()
+    complaint = db.execute("SELECT image_path FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+    if complaint is None:
+        flash("Complaint not found.", "warning")
+        return redirect(url_for("admin.complaints"))
+
     db.execute("DELETE FROM complaints WHERE id = ?", (complaint_id,))
     db.commit()
+
+    if complaint["image_path"]:
+        image_file = Path(current_app.config["UPLOAD_FOLDER"]) / complaint["image_path"]
+        if image_file.is_file():
+            image_file.unlink()
+
     flash("Complaint deleted.", "info")
     return redirect(url_for("admin.complaints"))
 
@@ -203,7 +222,7 @@ def export_csv():
     writer = csv.writer(output)
     writer.writerow(["Complaint ID", "Title", "Category", "Location", "Status", "Priority", "Created At", "Citizen", "Email"])
     for row in rows:
-        writer.writerow(list(row))
+        writer.writerow([_safe_csv_cell(cell) for cell in row])
     return Response(
         output.getvalue(),
         mimetype="text/csv",

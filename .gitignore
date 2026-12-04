@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 database/fixmyarea.db
+database/*.db-wal
+database/*.db-shm
 uploads/*
 server.out.log
 server.err.log

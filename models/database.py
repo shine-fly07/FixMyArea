@@ -1,7 +1,8 @@
 import sqlite3
 from functools import wraps
+from pathlib import Path
 
-from flask import current_app, g, redirect, session, url_for, flash
+from flask import current_app, flash, g, redirect, session, url_for
 from werkzeug.security import generate_password_hash
 
 
@@ -19,9 +20,11 @@ CATEGORIES = [
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"])
+        g.db = sqlite3.connect(current_app.config["DATABASE"], timeout=30.0)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        g.db.execute("PRAGMA journal_mode = WAL")
+        g.db.execute("PRAGMA busy_timeout = 30000")
     return g.db
 
 
@@ -35,7 +38,7 @@ def init_db(app):
     app.teardown_appcontext(close_db)
     with app.app_context():
         db = get_db()
-        schema_path = app.root_path + "/database/schema.sql"
+        schema_path = Path(app.root_path) / "database" / "schema.sql"
         existing = db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
         ).fetchone()
@@ -43,12 +46,22 @@ def init_db(app):
             return
         with open(schema_path, "r", encoding="utf-8") as schema_file:
             db.executescript(schema_file.read())
+
+        admin_name = app.config.get("ADMIN_NAME", "System Administrator")
+        admin_email = app.config.get("ADMIN_EMAIL", "admin@fixmyarea.local").strip().lower()
+        admin_password = app.config.get("ADMIN_PASSWORD", "Admin@123")
+        if app.config.get("IS_PRODUCTION") and admin_password == "Admin@123":
+            app.logger.warning(
+                "Default admin password is in use in production. "
+                "Set ADMIN_PASSWORD before deploying or rotate the admin password immediately."
+            )
+
         db.execute(
             "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
             (
-                "System Administrator",
-                "admin@fixmyarea.local",
-                generate_password_hash("Admin@123"),
+                admin_name,
+                admin_email,
+                generate_password_hash(admin_password),
                 "admin",
             ),
         )

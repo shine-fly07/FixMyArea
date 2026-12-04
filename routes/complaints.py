@@ -15,21 +15,32 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def _is_valid_image_header(header):
+    return (
+        header.startswith(b"\x89PNG\r\n\x1a\n")
+        or header.startswith(b"\xff\xd8\xff")
+        or header.startswith(b"GIF87a")
+        or header.startswith(b"GIF89a")
+        or (len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP")
+    )
+
+
 def save_image(file_storage):
     if not file_storage or not file_storage.filename:
         return None
     if not allowed_file(file_storage.filename):
         raise ValueError("Only PNG, JPG, JPEG, GIF, and WEBP images are allowed.")
+    header = file_storage.stream.read(16)
+    file_storage.stream.seek(0)
+    if not header or not _is_valid_image_header(header):
+        raise ValueError("Uploaded file does not appear to be a valid image.")
     filename = secure_filename(file_storage.filename)
     suffix = Path(filename).suffix.lower()
     stored_name = f"{secrets.token_hex(12)}{suffix}"
-    file_storage.save(current_app.config["UPLOAD_FOLDER"] / stored_name)
+    upload_dir = Path(current_app.config["UPLOAD_FOLDER"])
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    file_storage.save(upload_dir / stored_name)
     return stored_name
-
-
-def generate_complaint_code(db):
-    next_id = db.execute("SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM complaints").fetchone()["next_id"]
-    return f"FMA-{next_id:06d}"
 
 
 @complaints_bp.route("/uploads/<path:filename>")
@@ -101,22 +112,25 @@ def create():
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=None)
 
         db = get_db()
-        code = generate_complaint_code(db)
+        temp_code = f"TMP-{secrets.token_hex(8)}"
         cursor = db.execute(
             """
             INSERT INTO complaints
             (complaint_id, title, description, category, location, image_path, user_id)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (code, title, description, category, location, image_path, session["user_id"]),
+            (temp_code, title, description, category, location, image_path, session["user_id"]),
         )
+        complaint_row_id = cursor.lastrowid
+        code = f"FMA-{complaint_row_id:06d}"
+        db.execute("UPDATE complaints SET complaint_id = ? WHERE id = ?", (code, complaint_row_id))
         db.execute(
             "INSERT INTO complaint_history (complaint_id, old_status, new_status, remarks, updated_by) VALUES (?, ?, ?, ?, ?)",
-            (cursor.lastrowid, None, "Pending", "Complaint submitted by citizen.", session["user_id"]),
+            (complaint_row_id, None, "Pending", "Complaint submitted by citizen.", session["user_id"]),
         )
         db.commit()
         flash("Complaint submitted successfully.", "success")
-        return redirect(url_for("complaints.detail", complaint_id=cursor.lastrowid))
+        return redirect(url_for("complaints.detail", complaint_id=complaint_row_id))
 
     return render_template("complaints/form.html", categories=CATEGORIES, complaint=None)
 
@@ -158,6 +172,9 @@ def edit(complaint_id):
         location = request.form.get("location", "").strip()
         if not title or not description or not category or not location:
             flash("All complaint fields are required.", "danger")
+            return render_template("complaints/form.html", categories=CATEGORIES, complaint=complaint)
+        if category not in CATEGORIES:
+            flash("Please choose a valid category.", "danger")
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=complaint)
         try:
             image_path = save_image(request.files.get("image")) or complaint["image_path"]
