@@ -2,6 +2,7 @@ import hmac
 import logging
 import os
 import secrets
+import tempfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -44,8 +45,13 @@ def create_app(test_config=None):
     """Application factory configured for local development and production WSGI hosting."""
     _load_dotenv(BASE_DIR / ".env")
 
-    app = Flask(__name__)
-    is_https_paas = bool(
+    app = Flask(
+        __name__,
+        template_folder=str(BASE_DIR / "templates"),
+        static_folder=str(BASE_DIR / "static"),
+    )
+    is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+    is_https_paas = is_vercel or bool(
         os.environ.get("RENDER") or os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("FLY_APP_NAME")
     )
     is_production = os.environ.get("FLASK_ENV", "").strip().lower() == "production" or is_https_paas
@@ -61,7 +67,8 @@ def create_app(test_config=None):
         else:
             secret_key = "dev-only-secret-key-change-in-production"
 
-    data_dir = Path(os.environ.get("DATA_DIR", BASE_DIR))
+    default_data_dir = Path(tempfile.gettempdir()) / "fixmyarea" if is_vercel else BASE_DIR
+    data_dir = Path(os.environ.get("DATA_DIR") or default_data_dir)
     database_path = Path(os.environ.get("DATABASE_PATH", data_dir / "database" / "fixmyarea.db"))
     upload_folder = Path(os.environ.get("UPLOAD_FOLDER", data_dir / "uploads"))
 

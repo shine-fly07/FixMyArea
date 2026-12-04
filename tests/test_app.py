@@ -1,8 +1,10 @@
 import io
+import os
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from app import create_app
 
@@ -155,6 +157,25 @@ class FixMyAreaDeployReadinessTests(unittest.TestCase):
         )
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(list((self.base_path / "uploads").iterdir()), [])
+
+    def test_vercel_defaults_to_temp_storage_and_entrypoint_imports(self):
+        from api.index import app as vercel_app
+
+        self.assertIsNotNone(vercel_app)
+        vercel_tmp = self.base_path / "vercel_tmp"
+        with (
+            mock.patch("app.tempfile.gettempdir", return_value=str(vercel_tmp)),
+            mock.patch.dict(os.environ, {"VERCEL": "1", "SECRET_KEY": "vercel-test-secret"}, clear=False),
+        ):
+            os.environ.pop("DATA_DIR", None)
+            os.environ.pop("DATABASE_PATH", None)
+            os.environ.pop("UPLOAD_FOLDER", None)
+            v_app = create_app({"TESTING": True})
+            expected_base = vercel_tmp / "fixmyarea"
+            self.assertEqual(Path(v_app.config["DATABASE"]), expected_base / "database" / "fixmyarea.db")
+            self.assertEqual(Path(v_app.config["UPLOAD_FOLDER"]), expected_base / "uploads")
+            self.assertTrue(v_app.config["SESSION_COOKIE_SECURE"])
+            self.assertEqual(v_app.test_client().get("/health").status_code, 200)
 
 
 if __name__ == "__main__":

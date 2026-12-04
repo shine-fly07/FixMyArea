@@ -53,7 +53,14 @@ docker run -d -p 5000:5000 \
 
 ### Render
 
-`render.yaml` is included for one-click Blueprint deployment with a persistent disk at `/var/data` and `/health` health checks.
+`render.yaml` is included for Blueprint deployment with `/health` health checks (note: Render persistent disks require a paid plan rather than `free`).
+
+### Vercel
+
+[vercel.json](vercel.json) and [api/index.py](api/index.py) route requests to the Flask app as a serverless function.
+
+- Set `SECRET_KEY` (and `ADMIN_PASSWORD`) in **Vercel Project Settings -> Environment Variables** so sessions and CSRF tokens remain valid across serverless instances.
+- Because Vercel's deployment filesystem is read-only, when `VERCEL` is detected the app automatically stores SQLite and uploads in `/tmp/fixmyarea`. Note that `/tmp` on Vercel is ephemeral and resets between cold starts; for permanent storage use a stateful host (Docker, Render with disk, Railway) or an external database and object store.
 
 ## Environment Variables
 
