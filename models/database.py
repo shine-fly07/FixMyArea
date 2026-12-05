@@ -179,10 +179,21 @@ def init_db(app):
     app.teardown_appcontext(close_db)
     with app.app_context():
         db = get_db()
-        schema_filename = "schema_postgres.sql" if db.backend == "postgres" else "schema.sql"
-        schema_path = Path(app.root_path) / "database" / schema_filename
-        with open(schema_path, "r", encoding="utf-8") as schema_file:
-            db.executescript(schema_file.read())
+        if db.backend == "postgres":
+            has_schema = db.execute("SELECT to_regclass('public.complaint_images') AS name").fetchone()["name"] is not None
+        else:
+            has_schema = (
+                db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='complaint_images'"
+                ).fetchone()
+                is not None
+            )
+
+        if not has_schema:
+            schema_filename = "schema_postgres.sql" if db.backend == "postgres" else "schema.sql"
+            schema_path = Path(app.root_path) / "database" / schema_filename
+            with open(schema_path, "r", encoding="utf-8") as schema_file:
+                db.executescript(schema_file.read())
 
         user_count = db.execute("SELECT COUNT(*) AS total FROM users").fetchone()["total"]
         if user_count == 0:
