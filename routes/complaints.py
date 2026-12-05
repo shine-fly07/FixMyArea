@@ -1,7 +1,7 @@
 import secrets
 from pathlib import Path
 
-from flask import Blueprint, current_app, flash, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.utils import secure_filename
 
 from models.database import CATEGORIES, get_db, login_required
@@ -9,6 +9,13 @@ from models.database import CATEGORIES, get_db, login_required
 
 complaints_bp = Blueprint("complaints", __name__, url_prefix="/complaints")
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 
 def allowed_file(filename):
@@ -25,7 +32,7 @@ def _is_valid_image_header(header):
     )
 
 
-def save_image(file_storage):
+def save_image(file_storage, db):
     if not file_storage or not file_storage.filename:
         return None
     if not allowed_file(file_storage.filename):
@@ -37,6 +44,16 @@ def save_image(file_storage):
     filename = secure_filename(file_storage.filename)
     suffix = Path(filename).suffix.lower()
     stored_name = f"{secrets.token_hex(12)}{suffix}"
+
+    if current_app.config.get("STORE_UPLOADS_IN_DB"):
+        data = file_storage.stream.read()
+        content_type = MIME_TYPES.get(suffix, "application/octet-stream")
+        db.execute(
+            "INSERT INTO complaint_images (filename, content_type, data) VALUES (?, ?, ?)",
+            (stored_name, content_type, data),
+        )
+        return stored_name
+
     upload_dir = Path(current_app.config["UPLOAD_FOLDER"])
     upload_dir.mkdir(parents=True, exist_ok=True)
     file_storage.save(upload_dir / stored_name)
@@ -46,7 +63,18 @@ def save_image(file_storage):
 @complaints_bp.route("/uploads/<path:filename>")
 @login_required
 def uploaded_file(filename):
-    return send_from_directory(current_app.config["UPLOAD_FOLDER"], filename)
+    safe_name = Path(filename).name
+    row = get_db().execute(
+        "SELECT content_type, data FROM complaint_images WHERE filename = ?",
+        (safe_name,),
+    ).fetchone()
+    if row is not None:
+        return Response(
+            bytes(row["data"]),
+            mimetype=row["content_type"],
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+    return send_from_directory(current_app.config["UPLOAD_FOLDER"], safe_name)
 
 
 @complaints_bp.route("/")
@@ -65,7 +93,10 @@ def list_complaints():
     clauses = ["user_id = ?"]
     params = [session["user_id"]]
     if search:
-        clauses.append("(title LIKE ? OR description LIKE ? OR location LIKE ? OR complaint_id LIKE ?)")
+        clauses.append(
+            f"({db.ilike_expr('title')} OR {db.ilike_expr('description')} "
+            f"OR {db.ilike_expr('location')} OR {db.ilike_expr('complaint_id')})"
+        )
         params.extend([f"%{search}%"] * 4)
     if status:
         clauses.append("status = ?")
@@ -75,7 +106,7 @@ def list_complaints():
         params.append(category)
 
     where = " AND ".join(clauses)
-    total = db.execute(f"SELECT COUNT(*) total FROM complaints WHERE {where}", params).fetchone()["total"]
+    total = db.execute(f"SELECT COUNT(*) AS total FROM complaints WHERE {where}", params).fetchone()["total"]
     complaints = db.execute(
         f"SELECT * FROM complaints WHERE {where} ORDER BY {sort_column} DESC LIMIT ? OFFSET ?",
         [*params, per_page, (page - 1) * per_page],
@@ -105,15 +136,15 @@ def create():
             flash("Please choose a valid category.", "danger")
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=None)
 
+        db = get_db()
         try:
-            image_path = save_image(request.files.get("image"))
+            image_path = save_image(request.files.get("image"), db)
         except ValueError as exc:
             flash(str(exc), "danger")
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=None)
 
-        db = get_db()
         temp_code = f"TMP-{secrets.token_hex(8)}"
-        cursor = db.execute(
+        complaint_row_id = db.insert_and_get_id(
             """
             INSERT INTO complaints
             (complaint_id, title, description, category, location, image_path, user_id)
@@ -121,7 +152,6 @@ def create():
             """,
             (temp_code, title, description, category, location, image_path, session["user_id"]),
         )
-        complaint_row_id = cursor.lastrowid
         code = f"FMA-{complaint_row_id:06d}"
         db.execute("UPDATE complaints SET complaint_id = ? WHERE id = ?", (code, complaint_row_id))
         db.execute(
@@ -177,7 +207,7 @@ def edit(complaint_id):
             flash("Please choose a valid category.", "danger")
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=complaint)
         try:
-            image_path = save_image(request.files.get("image")) or complaint["image_path"]
+            image_path = save_image(request.files.get("image"), db) or complaint["image_path"]
         except ValueError as exc:
             flash(str(exc), "danger")
             return render_template("complaints/form.html", categories=CATEGORIES, complaint=complaint)

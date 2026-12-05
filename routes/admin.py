@@ -15,20 +15,19 @@ def chart_rows(rows):
 
 
 def _safe_csv_cell(value):
-    """Neutralize spreadsheet formula prefixes in exported CSV cells."""
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
         return f"'{value}"
     return value
 
 
-def build_filters(args):
+def build_filters(db, args):
     clauses = ["1 = 1"]
     params = []
     for field in ("status", "category", "priority", "location"):
         value = args.get(field, "").strip()
         if value:
             if field == "location":
-                clauses.append("c.location LIKE ?")
+                clauses.append(db.ilike_expr("c.location"))
                 params.append(f"%{value}%")
             else:
                 clauses.append(f"c.{field} = ?")
@@ -37,13 +36,16 @@ def build_filters(args):
     date_to = args.get("date_to", "").strip()
     search = args.get("search", "").strip()
     if date_from:
-        clauses.append("date(c.created_at) >= date(?)")
+        clauses.append(db.date_ge_clause("c.created_at"))
         params.append(date_from)
     if date_to:
-        clauses.append("date(c.created_at) <= date(?)")
+        clauses.append(db.date_le_clause("c.created_at"))
         params.append(date_to)
     if search:
-        clauses.append("(c.title LIKE ? OR c.description LIKE ? OR c.complaint_id LIKE ? OR u.name LIKE ?)")
+        clauses.append(
+            f"({db.ilike_expr('c.title')} OR {db.ilike_expr('c.description')} "
+            f"OR {db.ilike_expr('c.complaint_id')} OR {db.ilike_expr('u.name')})"
+        )
         params.extend([f"%{search}%"] * 4)
     return " AND ".join(clauses), params
 
@@ -52,28 +54,31 @@ def build_filters(args):
 @admin_required
 def dashboard():
     db = get_db()
+    date_col = db.date_expr("created_at")
     cards = {
-        "total": db.execute("SELECT COUNT(*) total FROM complaints").fetchone()["total"],
-        "pending": db.execute("SELECT COUNT(*) total FROM complaints WHERE status = 'Pending'").fetchone()["total"],
-        "progress": db.execute("SELECT COUNT(*) total FROM complaints WHERE status = 'In Progress'").fetchone()["total"],
-        "resolved": db.execute("SELECT COUNT(*) total FROM complaints WHERE status = 'Resolved'").fetchone()["total"],
-        "users": db.execute("SELECT COUNT(*) total FROM users WHERE role = 'citizen'").fetchone()["total"],
-        "critical": db.execute("SELECT COUNT(*) total FROM complaints WHERE priority = 'Critical'").fetchone()["total"],
+        "total": db.execute("SELECT COUNT(*) AS total FROM complaints").fetchone()["total"],
+        "pending": db.execute("SELECT COUNT(*) AS total FROM complaints WHERE status = 'Pending'").fetchone()["total"],
+        "progress": db.execute("SELECT COUNT(*) AS total FROM complaints WHERE status = 'In Progress'").fetchone()["total"],
+        "resolved": db.execute("SELECT COUNT(*) AS total FROM complaints WHERE status = 'Resolved'").fetchone()["total"],
+        "users": db.execute("SELECT COUNT(*) AS total FROM users WHERE role = 'citizen'").fetchone()["total"],
+        "critical": db.execute("SELECT COUNT(*) AS total FROM complaints WHERE priority = 'Critical'").fetchone()["total"],
     }
     charts = {
-        "categories": chart_rows(db.execute("SELECT category label, COUNT(*) value FROM complaints GROUP BY category").fetchall()),
-        "statuses": chart_rows(db.execute("SELECT status label, COUNT(*) value FROM complaints GROUP BY status").fetchall()),
-        "reported": chart_rows(db.execute(
-            "SELECT date(created_at) label, COUNT(*) value FROM complaints GROUP BY date(created_at) ORDER BY date(created_at)"
-        ).fetchall()),
-        "priorities": chart_rows(db.execute("SELECT priority label, COUNT(*) value FROM complaints GROUP BY priority").fetchall()),
-        "resolution": chart_rows(db.execute(
-            """
-            SELECT 'Resolved' label, COUNT(*) value FROM complaints WHERE status = 'Resolved'
-            UNION ALL
-            SELECT 'Open' label, COUNT(*) value FROM complaints WHERE status != 'Resolved'
-            """
-        ).fetchall()),
+        "categories": chart_rows(db.execute("SELECT category AS label, COUNT(*) AS value FROM complaints GROUP BY category").fetchall()),
+        "statuses": chart_rows(db.execute("SELECT status AS label, COUNT(*) AS value FROM complaints GROUP BY status").fetchall()),
+        "reported": chart_rows(
+            db.execute(f"SELECT {date_col} AS label, COUNT(*) AS value FROM complaints GROUP BY {date_col} ORDER BY {date_col}").fetchall()
+        ),
+        "priorities": chart_rows(db.execute("SELECT priority AS label, COUNT(*) AS value FROM complaints GROUP BY priority").fetchall()),
+        "resolution": chart_rows(
+            db.execute(
+                """
+                SELECT 'Resolved' AS label, COUNT(*) AS value FROM complaints WHERE status = 'Resolved'
+                UNION ALL
+                SELECT 'Open' AS label, COUNT(*) AS value FROM complaints WHERE status != 'Resolved'
+                """
+            ).fetchall()
+        ),
     }
     recent = db.execute(
         """
@@ -89,14 +94,14 @@ def dashboard():
 @admin_required
 def complaints():
     db = get_db()
-    where, params = build_filters(request.args)
+    where, params = build_filters(db, request.args)
     sort = request.args.get("sort", "created_at")
     allowed_sort = {"created_at", "status", "priority", "category", "location"}
     sort_column = sort if sort in allowed_sort else "created_at"
     page = max(request.args.get("page", 1, type=int), 1)
     per_page = 10
     total = db.execute(
-        f"SELECT COUNT(*) total FROM complaints c JOIN users u ON u.id = c.user_id WHERE {where}",
+        f"SELECT COUNT(*) AS total FROM complaints c JOIN users u ON u.id = c.user_id WHERE {where}",
         params,
     ).fetchone()["total"]
     complaints_list = db.execute(
@@ -158,18 +163,14 @@ def update_complaint(complaint_id):
 def delete_complaint(complaint_id):
     db = get_db()
     complaint = db.execute("SELECT image_path FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
-    if complaint is None:
-        flash("Complaint not found.", "warning")
-        return redirect(url_for("admin.complaints"))
-
     db.execute("DELETE FROM complaints WHERE id = ?", (complaint_id,))
+    if complaint and complaint["image_path"]:
+        db.execute("DELETE FROM complaint_images WHERE filename = ?", (complaint["image_path"],))
     db.commit()
-
-    if complaint["image_path"]:
+    if complaint and complaint["image_path"]:
         image_file = Path(current_app.config["UPLOAD_FOLDER"]) / complaint["image_path"]
         if image_file.is_file():
-            image_file.unlink()
-
+            image_file.unlink(missing_ok=True)
     flash("Complaint deleted.", "info")
     return redirect(url_for("admin.complaints"))
 
@@ -193,13 +194,14 @@ def users():
 @admin_required
 def statistics():
     db = get_db()
+    month_col = db.month_expr("created_at")
     by_location = db.execute(
-        "SELECT location, COUNT(*) total FROM complaints GROUP BY location ORDER BY total DESC LIMIT 10"
+        "SELECT location, COUNT(*) AS total FROM complaints GROUP BY location ORDER BY total DESC LIMIT 10"
     ).fetchall()
     by_month = db.execute(
-        "SELECT strftime('%Y-%m', created_at) month, COUNT(*) total FROM complaints GROUP BY month ORDER BY month"
+        f"SELECT {month_col} AS month, COUNT(*) AS total FROM complaints GROUP BY {month_col} ORDER BY month"
     ).fetchall()
-    rejected = db.execute("SELECT COUNT(*) total FROM complaints WHERE status = 'Rejected'").fetchone()["total"]
+    rejected = db.execute("SELECT COUNT(*) AS total FROM complaints WHERE status = 'Rejected'").fetchone()["total"]
     return render_template("admin/statistics.html", by_location=by_location, by_month=by_month, rejected=rejected)
 
 
@@ -207,7 +209,7 @@ def statistics():
 @admin_required
 def export_csv():
     db = get_db()
-    where, params = build_filters(request.args)
+    where, params = build_filters(db, request.args)
     rows = db.execute(
         f"""
         SELECT c.complaint_id, c.title, c.category, c.location, c.status, c.priority,
@@ -218,11 +220,12 @@ def export_csv():
         """,
         params,
     ).fetchall()
+    columns = ["complaint_id", "title", "category", "location", "status", "priority", "created_at", "name", "email"]
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["Complaint ID", "Title", "Category", "Location", "Status", "Priority", "Created At", "Citizen", "Email"])
     for row in rows:
-        writer.writerow([_safe_csv_cell(cell) for cell in row])
+        writer.writerow([_safe_csv_cell(row[col]) for col in columns])
     return Response(
         output.getvalue(),
         mimetype="text/csv",

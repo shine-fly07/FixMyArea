@@ -59,13 +59,20 @@ docker run -d -p 5000:5000 \
 
 Vercel natively detects [app.py](app.py) (`app`) using its Zero-Configuration Flask runtime.
 
-- Set `SECRET_KEY` (and `ADMIN_PASSWORD`) in **Vercel Project Settings -> Environment Variables** so sessions and CSRF tokens remain valid across serverless instances.
-- Because Vercel's deployment filesystem is read-only, when `VERCEL` is detected the app automatically stores SQLite and uploads in `/tmp/fixmyarea`. Note that `/tmp` on Vercel is ephemeral and resets between cold starts; for permanent storage use a stateful host (Docker, Render with disk, Railway) or an external database and object store.
+1. Create a free PostgreSQL database (for example on **Neon**, **Supabase**, or **Vercel Marketplace Postgres**).
+2. In **Vercel Project Settings -> Environment Variables**, add:
+   - `DATABASE_URL` — your PostgreSQL connection string (`postgresql://...`)
+   - `SECRET_KEY` — a long random string (keeps sessions and CSRF tokens valid across serverless instances)
+   - `ADMIN_PASSWORD` — strong password for the seeded admin account
+3. Redeploy on Vercel. When `DATABASE_URL` is set, FixMyArea automatically initializes the PostgreSQL schema ([database/schema_postgres.sql](database/schema_postgres.sql)) and stores uploaded complaint images inside PostgreSQL (`complaint_images` table) so complaints, users, notifications, and photos all persist across serverless cold starts.
+4. Without `DATABASE_URL`, Vercel falls back to ephemeral SQLite in `/tmp/fixmyarea`, which resets on cold starts.
 
 ## Environment Variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `DATABASE_URL` | unset | PostgreSQL connection URL (`POSTGRES_URL` also supported); uses SQLite when unset |
+| `STORE_UPLOADS_IN_DB` | `true` on Postgres/Vercel | Store uploaded complaint images in `complaint_images` table |
 | `SECRET_KEY` | Dev fallback | Required random secret key in production |
 | `FLASK_ENV` | unset | Set to `production` for production defaults |
 | `SESSION_COOKIE_SECURE` | `true` in production | Send session cookies only over HTTPS |

@@ -1,9 +1,4 @@
-DROP TABLE IF EXISTS notifications;
-DROP TABLE IF EXISTS complaint_history;
-DROP TABLE IF EXISTS complaints;
-DROP TABLE IF EXISTS users;
-
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
@@ -12,7 +7,7 @@ CREATE TABLE users (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE complaints (
+CREATE TABLE IF NOT EXISTS complaints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     complaint_id TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
@@ -27,7 +22,7 @@ CREATE TABLE complaints (
     FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
-CREATE TABLE complaint_history (
+CREATE TABLE IF NOT EXISTS complaint_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     complaint_id INTEGER NOT NULL,
     old_status TEXT,
@@ -39,7 +34,7 @@ CREATE TABLE complaint_history (
     FOREIGN KEY (updated_by) REFERENCES users (id)
 );
 
-CREATE TABLE notifications (
+CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     message TEXT NOT NULL,
@@ -48,7 +43,18 @@ CREATE TABLE notifications (
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_complaints_status ON complaints(status);
-CREATE INDEX idx_complaints_category ON complaints(category);
-CREATE INDEX idx_complaints_priority ON complaints(priority);
-CREATE INDEX idx_complaints_created_at ON complaints(created_at);
+CREATE TABLE IF NOT EXISTS complaint_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_complaints_user_id ON complaints(user_id);
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
+CREATE INDEX IF NOT EXISTS idx_complaints_category ON complaints(category);
+CREATE INDEX IF NOT EXISTS idx_complaints_priority ON complaints(priority);
+CREATE INDEX IF NOT EXISTS idx_complaints_created_at ON complaints(created_at);
+CREATE INDEX IF NOT EXISTS idx_complaint_history_complaint_id ON complaint_history(complaint_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, is_read);

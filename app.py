@@ -71,11 +71,21 @@ def create_app(test_config=None):
     data_dir = Path(os.environ.get("DATA_DIR") or default_data_dir)
     database_path = Path(os.environ.get("DATABASE_PATH", data_dir / "database" / "fixmyarea.db"))
     upload_folder = Path(os.environ.get("UPLOAD_FOLDER", data_dir / "uploads"))
+    env_database_url = (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("POSTGRES_URL")
+        or os.environ.get("POSTGRES_PRISMA_URL")
+        or ""
+    ).strip()
+    if test_config and "DATABASE" in test_config and "DATABASE_URL" not in test_config:
+        env_database_url = ""
 
     app.config.from_mapping(
         SECRET_KEY=secret_key,
         DATABASE=database_path,
+        DATABASE_URL=env_database_url,
         UPLOAD_FOLDER=upload_folder,
+        STORE_UPLOADS_IN_DB=_env_bool("STORE_UPLOADS_IN_DB", default=bool(env_database_url) or is_vercel),
         MAX_CONTENT_LENGTH=int(os.environ.get("MAX_CONTENT_LENGTH_BYTES", str(5 * 1024 * 1024))),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -91,6 +101,8 @@ def create_app(test_config=None):
 
     if test_config:
         app.config.update(test_config)
+        if "STORE_UPLOADS_IN_DB" not in test_config:
+            app.config["STORE_UPLOADS_IN_DB"] = bool(app.config.get("DATABASE_URL")) or is_vercel
 
     if not app.debug and not app.testing:
         logging.basicConfig(
@@ -157,8 +169,9 @@ def create_app(test_config=None):
     @app.route("/health")
     def health():
         try:
-            get_db().execute("SELECT 1").fetchone()
-            return jsonify({"status": "ok"}), 200
+            db = get_db()
+            db.execute("SELECT 1").fetchone()
+            return jsonify({"status": "ok", "database": db.backend}), 200
         except Exception:
             app.logger.exception("Health check failed")
             return jsonify({"status": "error"}), 503
