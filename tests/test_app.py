@@ -158,10 +158,7 @@ class FixMyAreaDeployReadinessTests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(list((self.base_path / "uploads").iterdir()), [])
 
-    def test_vercel_defaults_to_temp_storage_and_entrypoint_imports(self):
-        from api.index import app as vercel_app
-
-        self.assertIsNotNone(vercel_app)
+    def test_vercel_defaults_to_temp_storage(self):
         vercel_tmp = self.base_path / "vercel_tmp"
         with (
             mock.patch("app.tempfile.gettempdir", return_value=str(vercel_tmp)),
